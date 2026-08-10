@@ -1,0 +1,34 @@
+[Unit]
+Description=Filtre de signature S/MIME pour Postfix (.cm)
+Documentation=file:///opt/module_signature/README.md
+After=network.target postfix.service
+Requires=postfix.service
+
+[Service]
+# L'utilisateur de service dédié (créé par le script d'installation)
+User=filtre
+Group=filtre
+
+# Répertoire de travail
+WorkingDirectory=/opt/module_signature/src
+
+# Chargement des variables d'environnement de configuration
+EnvironmentFile=/etc/signature-cm/env
+
+# Le filtre est lancé par Postfix via "pipe" — ce service sert uniquement
+# à vérifier les dépendances et préparer l'environnement au démarrage.
+# En pratique, Postfix invoque filtre_postfix.py directement.
+ExecStartPre=/bin/bash -c 'python3 /opt/module_signature/src/filtre_postfix.py --version 2>/dev/null || true'
+ExecStart=/bin/true
+
+# Vérification de santé (healthcheck) : vérifie que la PKI et le coffre sont accessibles
+ExecStartPost=/usr/bin/python3 /opt/module_signature/src/surveillance.py --check
+
+Type=oneshot
+RemainAfterExit=yes
+
+# Redémarrage automatique si Postfix redémarre
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

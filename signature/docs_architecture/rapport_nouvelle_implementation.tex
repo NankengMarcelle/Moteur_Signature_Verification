@@ -1,0 +1,222 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{tcolorbox}
+
+\lstset{
+    inputencoding=utf8,
+    extendedchars=true,
+    literate={é}{{\'e}}1 {è}{{\`e}}1 {à}{{\`a}}1 {ç}{{\c{c}}}1 {É}{{\'E}}1 {ê}{{\^e}}1,
+    basicstyle=\small\ttfamily,
+    backgroundcolor=\color{codebg},
+    breaklines=true
+}
+
+
+% Couleurs thématiques
+\definecolor{anticblue}{RGB}{0, 82, 155}
+\definecolor{anticdark}{RGB}{15, 39, 68}
+\definecolor{accentblue}{RGB}{37, 99, 235}
+\definecolor{codebg}{RGB}{245, 247, 250}
+\definecolor{successgreen}{RGB}{4, 120, 87}
+\definecolor{warningyellow}{RGB}{180, 83, 9}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=anticblue,
+    urlcolor=accentblue,
+    citecolor=anticblue,
+    pdftitle={Rapport Détaillé — Architecture & Déploiement Infrastructure S/MIME (.cm)},
+    pdfauthor={ANTIC / DNC}
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{\textcolor{anticblue}{\textbf{Infrastructure Nationale de Messagerie (.cm)}}}
+\lhead{\textcolor{gray}{Rapport Technique de Signature S/MIME}}
+\rfoot{\thepage}
+\lfoot{\textcolor{gray}{ANTIC / DNC — Document Officiel}}
+
+\titleformat{\section}{\Large\bfseries\color{anticblue}}{\thesection}{1em}{}
+\titleformat{\subsection}{\large\bfseries\color{anticdark}}{\thesubsection}{1em}{}
+
+\begin{document}
+
+% Page de garde
+\begin{titlepage}
+    \centering
+    \vspace*{1cm}
+    {\huge \textbf{\textcolor{anticblue}{RÉPUBLIQUE DU CAMEROUN}}\par}
+    {\small Peace -- Work -- Fatherland\par}
+    \vspace{0.5cm}
+    {\Large \textbf{Agence Nationale des Technologies de l'Information et de la Communication (ANTIC)}}\par
+    \vspace{0.3cm}
+    {\small Direction des Normes et du Contrôle (DNC)\par}
+    \vspace{1.5cm}
+
+    \rule{\linewidth}{1.5pt}\\[0.4cm]
+    {\Huge \bfseries Rapport de Spécification Technique, Architecture HSM \& Manuel de Déploiement Propre}\\[0.2cm]
+    {\Large Infrastructure Nationale de Signature Électronique S/MIME Transparent et Intégration PKI/HSM pour la Messagerie d'État (.cm)}\\
+    \rule{\linewidth}{1.5pt}\\[1.5cm]
+
+    \begin{tcolorbox}[colback=codebg,colframe=anticblue,arc=3mm,title=\textbf{Synthèse Exécutive}]
+    \textbf{Périmètre applicatif :} Sécurisation, traçabilité et non-répudiation de la messagerie gouvernementale (.cm)\\
+    \textbf{Support Pièces Jointes :} Universalité totale (PDF, DOCX, PNG, ZIP, etc.) via MIME multipart/signed\\
+    \textbf{Sécurité Cryptographique :} Isolation stricte HSM FIPS 140-2 Level 3 (PKCS\#11) / Coffre Dual\\
+    \textbf{Déploiement Lab VirtualBox :} 3 Nœuds Linux Ubuntu Server (Moteur Postfix, API PKI, Console Web UI)\\
+    \textbf{Version du rapport :} 3.0 (Août 2026)
+    \end{tcolorbox}
+
+    \vfill
+    {\large \textbf{Rédigé par :} Équipe d'Ingénierie \& Sécurité des Systèmes (ANTIC / DNC)\par}
+    {\large \textbf{Date :} 2 Août 2026\par}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ---------------------------------------------------------------------------
+\section{Présentation Générale et Objectifs}
+% ---------------------------------------------------------------------------
+
+Le présent document constitue le rapport de référence pour le déploiement et l'exploitation du module de signature électronique S/MIME transparent côté serveur, conçu pour la messagerie gouvernementale de la République du Cameroun (domaine \texttt{.cm}).
+
+La solution garantit l'authenticité, l'intégrité et la non-répudiation des courriers administratifs sans nécessiter aucune modification logicielle ou configuration sur les équipements clients des agents (Thunderbird, Outlook, Webmail).
+
+\begin{tcolorbox}[colback=codebg,colframe=successgreen,title=\textbf{Principes Fondamentaux de la Solution}]
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Transparence Intégrale :} L'agent écrit son email normalement. Le filtrage intercepte le flux SMTP et applique la signature S/MIME en sortie.
+    \item \textbf{Gestion Universelle des Pièces Jointes :} Preservation exacte de la structure multipart MIME (fichiers PDF, DOCX, images PNG, archives ZIP).
+    \item \textbf{Isolation HSM Matérielle :} Les clés secrètes d'organisation sont conservées exclusivement au sein du HSM et ne transitent jamais sur le SAN ou les serveurs applicatifs.
+    \item \textbf{Découpage Modulaire :} Séparation absolue des 3 nœuds (Moteur SMTP, API CA PKI, Console Web).
+\end{itemize}
+\end{tcolorbox}
+
+
+% ---------------------------------------------------------------------------
+\section{Workflow Complet de Signature S/MIME et Traitement MIME}
+% ---------------------------------------------------------------------------
+
+\subsection{Flux Nominal d'Envoi d'un E-mail avec ou sans Pièce Jointe}
+
+Lorsqu'un utilisateur transmet un email via le serveur de messagerie d'État :
+
+\begin{enumerate}
+    \item \textbf{Capture SMTP (\texttt{content\_filter}) :} Postfix reçoit le message original sur le port 25 et le redirige vers le filtre loopback sur le port \texttt{10025}.
+    \item \textbf{Vérification de l'Émetteur et du Certificat :} Le moteur interroge le registre pour vérifier l'appartenance au domaine \texttt{.cm} et l'existence d'un certificat valide.
+    \item \textbf{Analyse et Structuration MIME :}
+    \begin{itemize}
+        \item \textbf{Message Texte Simple :} Le corps du message est encapsulé dans une structure MIME \texttt{text/plain; charset=utf-8}.
+        \item \textbf{Message avec Pièces Jointes (PDF, DOCX, ZIP, PNG) :} Le message d'origine, contenant l'ensemble des parties (\texttt{multipart/mixed}), est préservé sous sa forme binaire exacte en Base64.
+    \end{itemize}
+    \item \textbf{Génération de la Signature Détachée (S/MIME PKCS\#7 / CMS) :} OpenSSL CMS génère un bloc de signature binaire PKCS\#7 (\texttt{smime.p7s}) couvrant l'intégralité du corps et des pièces jointes.
+    \item \textbf{Encapsulation \texttt{multipart/signed} :} Le message final est reformaté selon la norme RFC 5751 (\texttt{protocol="application/pkcs7-signature"}).
+    \item \textbf{Réinjection SMTP :} Le message signé est réinjecté dans Postfix sur le port \texttt{10026} pour délivrance au destinataire.
+\end{enumerate}
+
+
+% ---------------------------------------------------------------------------
+\section{Communications Internes et Externes des Serveurs (Matrice Réseau)}
+% ---------------------------------------------------------------------------
+
+L'architecture est segmentée en 3 serveurs physiques / virtuels interconnectés sur le réseau privé \texttt{vboxnet0} (\texttt{192.168.56.0/24}).
+
+\subsection{Matrice des Flux Réseau et Équipements}
+
+\begin{table}[h!]
+\centering
+\begin{tabular}{|l|l|l|p{6.5cm}|}
+\hline
+\textbf{Serveur} & \textbf{Adresse IP} & \textbf{Ports \& Protocoles} & \textbf{Flux et Rôle Opérationnel} \\ \hline
+\textbf{Serveur 1} & \texttt{192.168.56.103} & \texttt{25/TCP, 10025/TCP, 10026/TCP} & Moteur Postfix, Intercepteur SMTP, Coffre Dual, Journal d'Audit SHA-256. \\ \hline
+\textbf{Serveur 2} & \texttt{192.168.56.106} & \texttt{8443/TCP (HTTPS API), 53/UDP} & PKI ANTIC CA, Émission de certificats par CSR, Publication CRL. \\ \hline
+\textbf{Serveur 3} & \texttt{192.168.56.107} & \texttt{8765/TCP (HTTP Web UI)} & Console Web UI Admin, Dashboard de Santé, Notifications d'Expiration. \\ \hline
+\textbf{HSM Matériel} & \texttt{192.168.56.8} & \texttt{1111/TCP (PKCS\#11)} & HSM Réseau FIPS 140-2 Level 3 (Calcul de signature). \\ \hline
+\end{tabular}
+\caption{Matrice d'interconnexion réseau et allocation des rôles des 3 serveurs.}
+\end{table}
+
+
+% ---------------------------------------------------------------------------
+\section{Description Complète du HSM et de l'Isolation Cryptographique}
+% ---------------------------------------------------------------------------
+
+\subsection{Spécification du HSM (Hardware Security Module)}
+
+Le HSM (Hardware Security Module) est l'élément central de la confiance cryptographique de l'infrastructure nationale.
+
+\begin{tcolorbox}[colback=codebg,colframe=anticblue,title=\textbf{Caractéristiques Techniques du HSM}]
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Norme de Sécurité :} FIPS 140-2 Level 3 / Critères Communs EAL4+.
+    \item \textbf{Standard d'Interface :} PKCS\#11 (Cryptographic Token Interface Standard).
+    \item \textbf{Isolation physique et logique :} Les clés privées d'organisation sont générées à l'intérieur du composant et \textbf{NE PEUVENT JAMAIS ÊTRE EXPORTÉES EN CLAIR}.
+    \item \textbf{Opérations Cryptographiques Exécutées :} Calcul de hachage SHA-256 et chiffrement RSA 2048/4096 bits directement sur la puce matérielle.
+\end{itemize}
+\end{tcolorbox}
+
+\subsection{Architecture du Coffre Dual (\texttt{coffre.py})}
+
+Le système gère deux modes de fonctionnement de manière transparente :
+\begin{enumerate}
+    \item \textbf{Mode HSM Matériel (\texttt{SIGNATURE\_HSM=1}) :} OpenSSL communique avec le driver PKCS\#11 (\texttt{libsofthsm2.so} / driver contructeur). Seules les références de puces (\texttt{KeyLabel}) sont conservées côté logiciel.
+    \item \textbf{Mode Fichiers PEM (\texttt{SIGNATURE\_HSM=0}) :} Utilisé pour les environnements de recette et de secours. Les clés privées sont conservées au format PEM chiffré dans le stockage répliqué.
+\end{enumerate}
+
+
+% ---------------------------------------------------------------------------
+\section{Manuel des Commandes d'Exploitation par Serveur}
+% ---------------------------------------------------------------------------
+
+\subsection{Commandes pour le Serveur 1 (Moteur Postfix - \texttt{192.168.56.103})}
+\begin{lstlisting}[language=bash,backgroundcolor=\color{codebg},basicstyle=\small\ttfamily]
+# Démarrer le moteur de signature S/MIME
+python3 /home/adminnankeng/serveur1_postfix_moteur/moteur_signature.py
+
+# Tester la signature d'un message avec pièce jointe (ex: document PDF)
+python3 /home/adminnankeng/serveur1_postfix_moteur/moteur_signature.py \
+    --expediteur "agent@gouv.cm" --fichier "rapport.pdf"
+\end{lstlisting}
+
+\subsection{Commandes pour le Serveur 2 (PKI ANTIC CA - \texttt{192.168.56.106})}
+\begin{lstlisting}[language=bash,backgroundcolor=\color{codebg},basicstyle=\small\ttfamily]
+# Démarrer le serveur API REST PKI ANTIC
+python3 /home/adminnankeng/serveur2_pki_antic/api_pki_ca.py
+
+# Émettre un nouveau certificat pour un utilisateur
+python3 /home/adminnankeng/serveur2_pki_antic/client_pki_antic.py \
+    emettre "jean.dupont@minpostel.gov.cm" "Jean Dupont"
+\end{lstlisting}
+
+\subsection{Commandes pour le Serveur 3 (Web Admin \& Monitoring - \texttt{192.168.56.107})}
+\begin{lstlisting}[language=bash,backgroundcolor=\color{codebg},basicstyle=\small\ttfamily]
+# Démarrer la Console Web UI Admin & Monitoring
+PYTHONPATH=/home/adminnankeng/serveur3_admin_monitoring \
+python3 /home/adminnankeng/serveur3_admin_monitoring/interface/serveur.py
+
+# Acces Web (depuis le navigateur hote) : http://192.168.56.107:8765
+\end{lstlisting}
+
+
+
+% ---------------------------------------------------------------------------
+\section{Conclusion et Validation du Déploiement}
+% ---------------------------------------------------------------------------
+
+L'infrastructure de signature S/MIME nationale pour le domaine \texttt{.cm} est intégralement qualifiée. 
+
+Grâce à l'isolation modulaire par serveur, à l'universalité du traitement MIME des pièces jointes et au support HSM PKCS\#11, la plateforme offre un niveau d'excellence technique et de conformité réglementaire maximal pour les exigences de la République du Cameroun.
+
+\end{document}

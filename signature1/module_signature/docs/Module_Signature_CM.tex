@@ -1,0 +1,444 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{geometry}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+
+\geometry{margin=2.5cm}
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  backgroundcolor=\color{gray!8},
+  keywordstyle=\color{blue},
+  commentstyle=\color{gray!60},
+}
+
+\title{\textbf{Module de signature CMS/S/MIME}\\\large Service de messagerie nationale «\,cm\,» --- Documentation technique complète}
+\author{ANTIC / DNC --- Prototype EF-SIGN}
+\date{Juillet 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+%==============================================================================
+\section{Introduction}
+%==============================================================================
+
+Ce document décrit le \textbf{fonctionnement complet} du module de signature
+électronique (exigence \textbf{EF-SIGN}) intégré au serveur de messagerie
+Postfix du service national «\,cm\,». Il s'adresse aux administrateurs,
+aux équipes d'exploitation et aux rédacteurs du rapport de conception.
+
+\subsection{Objectif du module}
+
+Lorsqu'un agent public clique sur \emph{Envoyer} dans son webmail (SOGo ou
+Roundcube), le message est \textbf{automatiquement signé} au format
+\textbf{CMS/S/MIME} (RFC~5652 / RFC~5751) \textbf{avant} son acheminement.
+L'agent ne manipule jamais de certificat ni de clé privée : la procédure est
+\textbf{invisible} (Option~3 retenue dans le rapport de conception).
+
+\subsection{Ce que le module garantit}
+
+\begin{itemize}
+  \item \textbf{Authenticité} : le destinataire peut vérifier l'identité de l'émetteur.
+  \item \textbf{Intégrité} : toute modification du corps ou des pièces jointes est détectable.
+  \item \textbf{Non-répudiation} (support) : journalisation chaînée de chaque opération.
+\end{itemize}
+
+\subsection{Périmètre}
+
+\begin{tabular}{@{}ll@{}}
+  \toprule
+  \textbf{Inclus} & \textbf{Exclu} \\
+  \midrule
+  Signature serveur (corps + PJ) & Chiffrement du contenu \\
+  Coffre logiciel (prototype) / HSM (cible prod.) & Signature côté poste agent \\
+  Interface admin + journal (production) & Module compatibilité Gmail (EF-EXT) \\
+  Domaine \texttt{.cm} uniquement & Adresses \texttt{.com} \\
+  \bottomrule
+\end{tabular}
+
+%==============================================================================
+\section{Vue d'ensemble de l'architecture}
+%==============================================================================
+
+\subsection{Positionnement dans l'infrastructure existante}
+
+Le module s'accroche à la \textbf{machine virtuelle Postfix active} (serveur~1,
+hôte ESXi~1). Il n'ajoute aucun logiciel sur les postes des agents.
+
+\begin{center}
+\begin{tikzpicture}[
+  node distance=1.1cm,
+  box/.style={draw, rounded corners, minimum width=3.2cm, minimum height=0.9cm, align=center, font=\small},
+  arr/.style={-{Stealth[length=2mm]}, thick}
+]
+  \node[box] (agent) {Agent (webmail)};
+  \node[box, right=of agent] (postfix) {Postfix\\submission};
+  \node[box, right=of postfix] (filtre) {Filtre\\signature};
+  \node[box, below=of filtre] (coffre) {Coffre\\clés + certs};
+  \node[box, right=of filtre] (dest) {Destinataire};
+  \node[box, below=of coffre] (journal) {Journal\\chaîné};
+  \node[box, below left=0.6cm and 0.2cm of coffre] (admin) {Interface\\admin / journal};
+
+  \draw[arr] (agent) -- node[above,font=\scriptsize]{Envoyer} (postfix);
+  \draw[arr] (postfix) -- node[above,font=\scriptsize]{content\_filter} (filtre);
+  \draw[arr] (filtre) -- node[above,font=\scriptsize]{signé} (dest);
+  \draw[arr] (filtre) -- (coffre);
+  \draw[arr] (filtre) -- (journal);
+  \draw[arr] (admin) -- (coffre);
+  \draw[arr] (admin) -- (journal);
+\end{tikzpicture}
+\end{center}
+
+\subsection{Arborescence du module}
+
+\begin{lstlisting}
+module_signature/
+  src/
+    moteur_signature.py   # Coeur EF-SIGN (signature CMS/S-MIME)
+    filtre_postfix.py     # Accroche Postfix (content_filter)
+    coffre.py             # Acces aux cles et certificats agents
+    provisionnement.py    # Creation / revocation certificats
+    certificats.py        # Etat des certificats (admin)
+    journal.py            # Journalisation chainee
+    domaines.py           # Validation domaine .cm
+    config.py             # Configuration (env)
+  coffre/<email>/         # cle.pem (600) + cert.pem
+  interface/              # Admin + journal (production)
+  deploy/                 # Installation VM (systemd)
+  pki/                    # PKI de demonstration (local)
+\end{lstlisting}
+
+%==============================================================================
+\section{Cycle de vie d'un nouvel utilisateur}
+%==============================================================================
+
+\subsection{Provisionnement (avant la premiere signature)}
+
+\begin{enumerate}
+  \item Création du compte mail de l'agent (hors module).
+  \item \textbf{Génération de la paire de clés} RSA 2048 bits sur le serveur
+        (\texttt{openssl req -newkey}).
+  \item Création d'une \textbf{CSR} (Certificate Signing Request).
+  \item Soumission à la \textbf{PKI ANTIC} (en production) ou CA de démo (local).
+  \item Réception du \textbf{certificat S/MIME} et stockage dans le coffre :
+        \texttt{coffre/<email>/cle.pem} + \texttt{cert.pem}.
+  \item L'agent peut désormais envoyer des mails signés sans action de sa part.
+\end{enumerate}
+
+En production, le provisionnement est réalisé via l'\textbf{interface
+d'administration} (\texttt{/admin}) ou un connecteur PKI automatisé (module
+futur du rapport de conception).
+
+\subsection{Utilisateur sans certificat}
+
+Si l'expéditeur n'a pas de dossier dans le coffre :
+\begin{itemize}
+  \item \textbf{fail-open} (défaut) : message transmis \textbf{non signé},
+        incident journalisé (\texttt{NON\_SIGNE\_CERT\_ABSENT}).
+  \item \textbf{fail-closed} : message retenu en file Postfix (\texttt{EX\_TEMPFAIL}).
+\end{itemize}
+Configurable via \texttt{SIGNATURE\_ECHEC} dans \texttt{/etc/signature-cm/env}.
+
+%==============================================================================
+\section{Flux détaillé : de l'envoi à la signature}
+%==============================================================================
+
+\subsection{Étape 1 --- L'agent envoie un message}
+
+L'agent compose son message dans SOGo ou Roundcube et clique \emph{Envoyer}.
+Le webmail soumet le message à Postfix via le service \textbf{submission}
+(port~587).
+
+\subsection{Étape 2 --- Postfix délègue au filtre}
+
+Postfix est configuré avec un \texttt{content\_filter} sur le service
+\texttt{submission} uniquement (pas sur le courrier entrant port~25) :
+
+\begin{lstlisting}
+# /etc/postfix/master.cf
+signature unix - n n - 10 pipe
+  flags=Rq user=filtre null_sender=
+  argv=/opt/module_signature/src/filtre_postfix.py -f ${sender} -- ${recipient}
+
+submission inet n - y - - smtpd
+  -o content_filter=signature:dummy
+\end{lstlisting}
+
+Le script \texttt{filtre\_postfix.py} reçoit le message sur l'entrée standard
+et l'adresse d'enveloppe de l'expéditeur (\texttt{-f \$\{sender\}}).
+
+\subsection{Étape 3 --- Identification de l'expéditeur}
+
+Le moteur (\texttt{moteur\_signature.py}) :
+\begin{enumerate}
+  \item lit l'adresse d'enveloppe fournie par Postfix ;
+  \item à défaut, extrait l'adresse du champ \texttt{From} ;
+  \item valide le domaine \textbf{.cm} (\texttt{domaines.py}) ;
+  \item interroge le \textbf{coffre} pour retrouver \texttt{cle.pem} et
+        \texttt{cert.pem}.
+\end{enumerate}
+
+\subsection{Étape 4 --- Construction de la signature CMS/S-MIME}
+
+Les cinq fonctions internes de la spécification (section~4.2.2) :
+
+\begin{longtable}{@{}p{0.5cm}p{4.5cm}p{8cm}@{}}
+  \toprule
+  \# & Fonction & Implémentation \\
+  \midrule
+  1 & Identification expéditeur & \texttt{coffre.recuperer\_identite()} \\
+  2 & Empreinte SHA-256 & \texttt{openssl cms -sign -md sha256} \\
+  3 & Signature clé privée & idem (\texttt{-inkey cle.pem}) \\
+  4 & Structure CMS/S-MIME & idem ; sortie \texttt{multipart/signed} \\
+  5 & Journalisation & \texttt{journal.consigner()} (JSON chaîné) \\
+  \bottomrule
+\end{longtable}
+
+Le message original est découpé en :
+\begin{itemize}
+  \item \textbf{En-têtes externes} : \texttt{From}, \texttt{To}, \texttt{Subject},
+        \texttt{Date}, \texttt{Message-ID} (non signés individuellement mais
+        présents dans l'enveloppe).
+  \item \textbf{Entité signée} : en-têtes \texttt{Content-*} + corps + pièces jointes.
+  \item \textbf{Pièce \texttt{smime.p7s}} : signature + certificat + chaîne ANTIC.
+\end{itemize}
+
+\subsection{Étape 5 --- Réinjection et livraison}
+
+Le filtre réinjecte le message signé dans Postfix via \texttt{sendmail}. La
+réinjection passe par le service \texttt{pickup} (sans \texttt{content\_filter})
+: \textbf{pas de boucle infinie}.
+
+\subsection{Étape 6 --- Vérification côté destinataire}
+
+\begin{tabular}{@{}ll@{}}
+  \toprule
+  \textbf{Client} & \textbf{Mécanisme} \\
+  \midrule
+  SOGo & Vérification S/MIME native \\
+  Roundcube & Plugin \texttt{rc\_smime} \\
+  Thunderbird / Outlook & Vérification native + racine ANTIC \\
+  Gmail gratuit & Module compatibilité (EF-EXT, hors périmètre) \\
+  \bottomrule
+\end{tabular}
+
+%==============================================================================
+\section{Format du message signé}
+%==============================================================================
+
+Exemple de structure produite :
+
+\begin{lstlisting}
+From: agent@ministere.cm
+To: destinataire@ministere.cm
+Subject: Note de service
+Message-ID: <...>
+Content-Type: multipart/signed; protocol="application/pkcs7-signature"
+
+------frontiere
+Content-Type: text/plain; charset=utf-8
+
+Corps du message (lisible par tous les clients)
+------frontiere
+Content-Type: application/pkcs7-signature; name="smime.p7s"
+Content-Disposition: attachment; filename="smime.p7s"
+
+[bloc base64 : signature + certificat + chaine]
+\end{lstlisting}
+
+\textbf{Point important} : le corps reste lisible même par un client non
+compatible S/MIME (ex.\ Gmail). La preuve cryptographique est dans
+\texttt{smime.p7s}.
+
+%==============================================================================
+\section{Le coffre de clés}
+%==============================================================================
+
+\subsection{Organisation}
+
+\begin{lstlisting}
+/opt/module_signature/coffre/
+  agent@ministere.cm/
+    cle.pem    # Cle privee RSA, permissions 600
+    cert.pem   # Certificat S/MIME de l'agent
+\end{lstlisting}
+
+\subsection{Sécurité du coffre (prototype)}
+
+\begin{itemize}
+  \item Répertoires en \textbf{700}, clés en \textbf{600}.
+  \item Refus d'une clé trop permissive (\texttt{SIGNATURE\_STRICT\_PERMS=1}).
+  \item Utilisateur de service dédié \texttt{filtre} (sans shell).
+  \item \textbf{Cible production} : remplacement par HSM (clés non exportables) ;
+        seul \texttt{coffre.py} est à réécrire (interface inchangée).
+\end{itemize}
+
+%==============================================================================
+\section{Journalisation (EF-NR)}
+%==============================================================================
+
+Chaque opération produit une ligne JSON \textbf{chaînée} :
+
+\begin{lstlisting}
+{
+  "horodatage": "2026-07-27T10:00:00+00:00",
+  "operation": "signature",
+  "statut": "SIGNE",
+  "expediteur": "agent@ministere.cm",
+  "message_id": "<abc@ministere.cm>",
+  "empreinte_precedente": "9f96c389..."
+}
+\end{lstlisting}
+
+\textbf{Aucun contenu de message} n'est journalisé.
+
+\subsection{Mesures de durcissement}
+
+\begin{tabular}{@{}ll@{}}
+  \toprule
+  \textbf{Menace} & \textbf{Mesure} \\
+  \midrule
+  Lecture par utilisateur local & Fichier 600, répertoire 700 \\
+  Modification d'entrées & Chaînage SHA-256 (détection via \texttt{journal.py --verifier}) \\
+  Concurrence Postfix & Verrou \texttt{flock} \\
+  Compromission serveur & Relais syslog (\texttt{SIGNATURE\_SYSLOG=1}) vers SIEM \\
+  Suppression par compte filtre & \texttt{chattr +a} (append-only) \\
+  \bottomrule
+\end{tabular}
+
+Emplacement production : \texttt{/var/log/signature-cm/signature.log}
+
+%==============================================================================
+\section{Interface d'administration et journal (production)}
+%==============================================================================
+
+Service systemd : \texttt{signature-cm-interface}
+
+\begin{tabular}{@{}lll@{}}
+  \toprule
+  \textbf{Page} & \textbf{URL} & \textbf{Rôle} \\
+  \midrule
+  Administration & \texttt{/admin} & État certificats, provisionnement, révocation \\
+  Journal & \texttt{/journal} & Opérations + intégrité de la chaîne \\
+  \bottomrule
+\end{tabular}
+
+\begin{itemize}
+  \item Mode \texttt{production} : auth HTTP Basic obligatoire.
+  \item Écoute \texttt{127.0.0.1:8765} ; exposition via reverse proxy HTTPS interne.
+  \item Le \emph{Composer} pédagogique est désactivé en production.
+\end{itemize}
+
+%==============================================================================
+\section{États des certificats et cas de test}
+%==============================================================================
+
+\begin{tabular}{@{}lll@{}}
+  \toprule
+  \textbf{État} & \textbf{Comportement signature} & \textbf{Vérification destinataire} \\
+  \midrule
+  Valide & Message signé & Valide \\
+  Absent & Non signé (fail-open) ou retenu (fail-closed) & N/A \\
+  Expiré & Signé (serveur) & \textbf{Invalide} \\
+  Révoqué & Signé (serveur) & \textbf{Invalide} (CRL) \\
+  Domaine .com & Refusé & N/A \\
+  \bottomrule
+\end{tabular}
+
+%==============================================================================
+\section{Installation et déploiement}
+%==============================================================================
+
+\subsection{Local (développement)}
+
+\begin{lstlisting}
+cd module_signature
+./pki/creer_pki_demo.sh          # PKI + agents de test
+./tests/test_module.sh           # 10 scenarios automatises
+./interface/lancer.sh            # Interface demo (port 8765)
+./docker/tester_labo.sh          # Test E2E Postfix
+\end{lstlisting}
+
+\subsection{Production (VM messagerie)}
+
+\begin{lstlisting}
+sudo ./deploy/installer.sh
+sudo postfix check && sudo postfix reload
+systemctl status signature-cm-interface
+\end{lstlisting}
+
+Voir \texttt{INTEGRATION.md} pour la procédure complète (7 phases).
+
+%==============================================================================
+\section{Configuration (variables d'environnement)}
+%==============================================================================
+
+Fichier : \texttt{/etc/signature-cm/env}
+
+\begin{longtable}{@{}ll@{}}
+  \toprule
+  Variable & Description \\
+  \midrule
+  \texttt{SIGNATURE\_COFFRE} & Répertoire du coffre \\
+  \texttt{SIGNATURE\_CHAINE} & Chaîne PEM (intermédiaire + racine ANTIC) \\
+  \texttt{SIGNATURE\_JOURNAL} & Fichier journal \\
+  \texttt{SIGNATURE\_ECHEC} & \texttt{fail-open} ou \texttt{fail-closed} \\
+  \texttt{SIGNATURE\_SYSLOG} & \texttt{1} = relais vers SIEM \\
+  \texttt{SIGNATURE\_MODE} & \texttt{demo} ou \texttt{production} \\
+  \texttt{SIGNATURE\_ADMIN\_USER} & Identifiant interface admin \\
+  \texttt{SIGNATURE\_ADMIN\_PASSWORD} & Mot de passe interface admin \\
+  \bottomrule
+\end{longtable}
+
+%==============================================================================
+\section{Retour arrière (rollback)}
+%==============================================================================
+
+Retirer \texttt{-o content\_filter=signature:dummy} du service
+\texttt{submission} dans \texttt{master.cf}, puis :
+
+\begin{lstlisting}
+sudo postfix reload
+\end{lstlisting}
+
+Le courrier circule comme avant. Le module peut rester installé (inactif).
+
+%==============================================================================
+\section{Annexe --- Correspondance exigences}
+%==============================================================================
+
+\begin{tabular}{@{}ll@{}}
+  \toprule
+  Exigence & Composant \\
+  \midrule
+  EF-SIGN & \texttt{moteur\_signature.py} + \texttt{filtre\_postfix.py} \\
+  EF-NR & \texttt{journal.py} \\
+  EF-PKI & \texttt{provisionnement.py} + connecteur PKI ANTIC \\
+  Domaine .cm & \texttt{domaines.py} \\
+  Administration & \texttt{interface/serveur.py} \\
+  \bottomrule
+\end{tabular}
+
+\vfill
+\begin{center}
+\small
+Document généré pour le module \texttt{module\_signature/} --- ANTIC/DNC --- Juillet 2026\\
+Référence : solution technique EF-SIGN, Option~3 (signature serveur transparente).
+\end{center}
+
+\end{document}

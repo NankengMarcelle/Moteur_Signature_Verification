@@ -1,0 +1,18 @@
+\babel@toc {french}{}\relax 
+\contentsline {section}{\numberline {1}Introduction et Contexte de Sécurité}{2}{section.1}%
+\contentsline {section}{\numberline {2}Fonctionnement Détaillé du Moteur de Signature sur le Serveur 1}{2}{section.2}%
+\contentsline {subsection}{\numberline {2.1}Cycle de Traitement d'un Message E-mail}{2}{subsection.2.1}%
+\contentsline {section}{\numberline {3}Interaction entre Postfix, le Filtre Pipe et le Moteur}{3}{section.3}%
+\contentsline {subsection}{\numberline {3.1}Schéma d'Interaction et Flux d'Information}{3}{subsection.3.1}%
+\contentsline {subsection}{\numberline {3.2}Configuration dans Postfix (\texttt {master.cf} et \texttt {main.cf})}{3}{subsection.3.2}%
+\contentsline {section}{\numberline {4}Tableau Comparatif des Méthodes d'Accrochage de Filtres sur Postfix}{3}{section.4}%
+\contentsline {section}{\numberline {5}Confiance, Sécurité de la Réinjection et Bonnes Pratiques}{3}{section.5}%
+\contentsline {subsection}{\numberline {5.1}Comment Postfix fait-il confiance au message réinjecté ?}{3}{subsection.5.1}%
+\contentsline {subsection}{\numberline {5.2}Évaluation : Est-ce une Bonne Pratique de Sécurité ?}{4}{subsection.5.2}%
+\contentsline {section}{\numberline {6}Alternatives au Stockage Local des Certificats et Clés Privées}{5}{section.6}%
+\contentsline {subsection}{\numberline {6.1}Organisation des Objets Cryptographiques au Sein du HSM (PKCS\#11)}{5}{subsection.6.1}%
+\contentsline {subsection}{\numberline {6.2}Identification des Objets et Processus de Renouvellement dans le HSM}{6}{subsection.6.2}%
+\contentsline {subsubsection}{\numberline {6.2.1}1. Comment le HSM identifie-t-il les clés et certificats d'un utilisateur ?}{6}{subsubsection.6.2.1}%
+\contentsline {subsubsection}{\numberline {6.2.2}2. Processus de Renouvellement d'un Certificat Expiré}{6}{subsubsection.6.2.2}%
+\contentsline {section}{\numberline {7}Architecture de l'Interface Web et Console d'Administration}{7}{section.7}%
+\contentsline {section}{\numberline {8}Conclusion et Recommandations}{8}{section.8}%

@@ -1,0 +1,30 @@
+[ ca ]
+default_ca = ca_intermediaire
+
+[ ca_intermediaire ]
+dir              = /home/nankeng/Documents/Stage/module_signature/pki/ca/intermediaire_db
+database         = $dir/index.txt
+new_certs_dir    = $dir/newcerts
+serial           = $dir/serial
+crlnumber        = $dir/crlnumber
+certificate      = /home/nankeng/Documents/Stage/module_signature/pki/ca/intermediaire.crt
+private_key      = /home/nankeng/Documents/Stage/module_signature/pki/ca/intermediaire.key
+default_md       = sha256
+default_days     = 730
+default_crl_days = 30
+policy           = politique_souple
+x509_extensions  = ext_agent
+email_in_dn      = yes
+
+[ politique_souple ]
+countryName            = optional
+organizationName       = optional
+organizationalUnitName = optional
+commonName             = supplied
+emailAddress           = supplied
+
+[ ext_agent ]
+basicConstraints = CA:FALSE
+keyUsage         = critical,digitalSignature,nonRepudiation
+extendedKeyUsage = emailProtection
+subjectAltName   = email:copy

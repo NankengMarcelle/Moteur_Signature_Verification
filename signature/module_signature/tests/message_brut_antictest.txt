@@ -1,0 +1,7 @@
+From: nankeng@antic.cm
+To: agent2@antic.cm
+Subject: Test verification S/MIME ANTIC
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Ceci est un message officiel signé par la PKI ANTIC.

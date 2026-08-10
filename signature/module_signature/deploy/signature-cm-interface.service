@@ -1,0 +1,21 @@
+[Unit]
+Description=Interface d'administration et journal — module signature .cm
+After=network.target postfix.service
+Wants=postfix.service
+
+[Service]
+Type=simple
+User=filtre
+Group=filtre
+EnvironmentFile=/etc/signature-cm/env
+WorkingDirectory=/opt/module_signature
+ExecStart=/usr/bin/python3 /opt/module_signature/interface/serveur.py
+Restart=on-failure
+RestartSec=5
+
+# Écoute locale uniquement — exposer via reverse proxy interne (HTTPS + MFA)
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,19 @@
+From: Agent Un Demo <agent1@test.cm>
+To: Agent Deux Demo <agent2@test.cm>
+Subject: Rapport avec piece jointe - test de signature
+Date: Mon, 27 Jul 2026 09:05:00 +0100
+Message-ID: <test-piece-jointe-002@test.cm>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="frontiere-test-pj"
+
+--frontiere-test-pj
+Content-Type: text/plain; charset=utf-8
+
+Veuillez trouver ci-joint le rapport mensuel.
+--frontiere-test-pj
+Content-Type: application/octet-stream; name="rapport.txt"
+Content-Disposition: attachment; filename="rapport.txt"
+Content-Transfer-Encoding: base64
+
+UmFwcG9ydCBtZW5zdWVsIC0gZG9ubmVlcyBvZmZpY2llbGxlcyBBTlRJQy4K
+--frontiere-test-pj--

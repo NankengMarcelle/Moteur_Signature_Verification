@@ -1,0 +1,249 @@
+\documentclass[12pt,a4paper,oneside]{report}
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{geometry}
+\geometry{top=2.5cm,bottom=2.5cm,left=2.5cm,right=2.5cm,headheight=16pt}
+\usepackage{microtype}
+\usepackage{setspace}
+\onehalfspacing
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!80!black,
+    citecolor=blue!80!black,
+    urlcolor=blue!80!black,
+    pdftitle={Conception et implémentation d’une solution de signature électronique sécurisée pour l’authentification, l’intégrité et la non-répudiation des échanges de courriers électroniques au sein du service de messagerie nationale en ".cm" pour les Administrations Publiques},
+    pdfauthor={Agence Nationale des Technologies de l'Information et de la Communication (ANTIC)}
+}
+\usepackage{amsmath,amssymb}
+\usepackage{listings}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{\leftmark}
+\lfoot{ANTIC --- Messagerie Sécurisée .cm \& HSM PKCS\#11}
+\rfoot{Page \thepage}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  backgroundcolor=\color{gray!5},
+  keywordstyle=\color{blue},
+  commentstyle=\color{green!60!black},
+  stringstyle=\color{red!70!black}
+}
+
+\title{
+    \Huge \textbf{RÉPUBLIQUE DU CAMEROUN}\\
+    \Large Paix --- Travail --- Patrie\\
+    \vspace{0.3cm}
+    \includegraphics[width=3.5cm]{/home/nankeng/Documents/Stage/Documents_stage/Documentation_Option3_LaTeX/antic_logo.png}\\
+    \vspace{0.3cm}
+    \Large \textbf{AGENCE NATIONALE DES TECHNOLOGIES DE L'INFORMATION ET DE LA COMMUNICATION (ANTIC)}\\
+    \vspace{1.0cm}
+    \Large \textbf{RAPPORT DE STAGE ET D'INGÉNIERIE}\\
+    \vspace{0.4cm}
+    \huge \textbf{Conception et implémentation d’une solution de signature électronique sécurisée pour l’authentification, l’intégrité et la non-répudiation des échanges de courriers électroniques au sein du service de messagerie nationale en « .cm » pour les Administrations Publiques}\\
+    \vspace{1.0cm}
+}
+\author{
+    \textbf{Direction des Infrastructures et de la Sécurité Numérique}\\
+    Projet de Sécurisation des Communications Gouvernementales du Domaine \texttt{.cm}
+}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\pagenumbering{roman}
+
+\chapter*{Résumé Exécutif}
+\addcontentsline{toc}{chapter}{Résumé Exécutif}
+
+Le présent document constitue le rapport technique officiel relatif à la conception, au déploiement et à la validation opérationnelle de l'Infrastructure Nationale de Messagerie Sécurisée basifiée sur le protocole S/MIME et sécurisée par une Appliance Cryptographique Matérielle HSM opérant sous la norme PKCS\#11. Face à l'accroissement des menaces cybernétiques ciblant les institutions gouvernementales de la République du Cameroun, la protection de la confidentialité, de l'authenticité et de la non-répudiation des échanges électroniques officiels représente un enjeu de souveraineté nationale capital. 
+
+L'architecture développée au sein de ce projet répond à une exigence stricte de sécurité matérielle désignée sous le terme de politique \textit{Zero Disk Key Policy}. Dans ce cadre, aucune clé privée d'agent public ou de service ne réside sur le disque dur des serveurs de messagerie ou des baies de stockage partagées. Toutes les paires de clés RSA sont générées nativement et scellées de manière ininterrompue au sein du composant cryptographique HSM (Hardware Security Module), tandis que le moteur de signature délégué applique la norme PKCS\#11 pour calculer les empreintes numériques directement au cœur de l'enceinte sécurisée.
+
+Ce rapport détaille la totalité des composants du système, depuis la topologie réseau multi-machines virtuelles (comprenant le serveur de transport Postfix, l'Autorité de Certification intermédiaire de la PKI ANTIC, la console d'administration et de supervision web, ainsi que la VM HSM dédiée) jusqu'aux algorithmes de vérification d'intégrité et au système de journalisation chaîné par empreintes cryptographiques. Rédigé sous une forme narrative exhaustive et rigoureuse, ce document propose une analyse approfondie des choix d'ingénierie, des protocoles mis en œuvre et des résultats expérimentaux issus des campagnes de validation sur le terrain.
+
+\clearpage
+\tableofcontents
+\clearpage
+\listoffigures
+\listoftables
+\clearpage
+
+\pagenumbering{arabic}
+
+\chapter{Introduction et Cadre d'Orientation National}
+
+\section{Contexte Institutionnel et Mission de l'ANTIC}
+L'Agence Nationale des Technologies de l'Information et de la Communication (ANTIC) est l'organisme étatique chargé par les pouvoirs publics camerounais d'assurer la régulation, la promotion et la sécurisation des technologies de l'information et des communications sur l'ensemble du territoire national. Dans le cadre de ses attributions stratégiques, l'ANTIC veille à la mise en place des infrastructures d'importance vitale destinées à garantir la confiance numérique, la cybersécurité et la souveraineté technologique de la nation. Parmi ces infrastructures, la gestion des identités numériques officielles et la sécurisation des flux d'information interministériels constituent le socle fondamental sur lequel s'appuie la transformation digitale de l'administration publique.
+
+L'usage généralisé du courrier électronique comme vecteur principal d'échange de documents administratifs, d'actes réglementaires et d'instructions ministérielles expose l'État à des risques majeurs d'usurpation d'identité, d'interception illicite et d'altération de contenus. La messagerie électronique conventionnelle repose historiquement sur des protocoles n'intégrant nativement aucun mécanisme robuste de preuve d'origine ou de chiffrement de bout en bout. Afin d'endiguer ces vulnérabilités structurelles, l'ANTIC a entrepris la modernisation de l'infrastructure de messagerie gouvernementale rattachée au domaine national du plus haut niveau \texttt{.cm}.
+
+\section{Problématique de la Sécurité des Clés et Impératif du HSM}
+Dans un système traditionnel de messagerie sécurisée par S/MIME, l'agent public dispose d'un certificat numérique X.509 et d'une clé privée associée. Lorsque la signature des messages est centralisée au niveau d'un relais de messagerie ou d'une passerelle gouvernementale afin d'éviter la complexité de gestion des certificats sur chaque poste client, la question de la conservation des clés privées devient critique. Le stockage de milliers de clés privées sous forme de fichiers sur le système de fichiers local d'un serveur de messagerie crée un point unique de défaillance catastrophique. Si un attaquant parvient à compromettre le système d'exploitation de la passerelle ou à obtenir un accès non autorisé au stockage physique, l'intégralité des clés privées des hauts responsables de l'État se trouve compromise simultanément.
+
+Pour annihiler cette menace, l'architecture présentée dans ce travail élimine définitivement l'usage de coffres-forts logiciels sur disque. Elle impose le recours exclusif à un matériel dédié de haute sécurité, le HSM (Hardware Security Module). Un HSM est un composant physique conçu pour résister aux attaques logiques et physiques, doté de mécanismes d'inviolabilité et d'autodestruction en cas de tentative de violation. En déléguant l'intégralité des calculs cryptographiques à ce matériel via l'interface standardisée PKCS\#11, la clé privée ne quitte à aucun moment l'enceinte sécurisée du HSM. Même en cas de prise de contrôle totale de la passerelle Postfix par un tiers malveillant, ce dernier demeure dans l'incapacité d'extraire les clés privées.
+
+\section{Objectifs du Projet et Exigences d'Ingénierie}
+Le projet d'infrastructure S/MIME et HSM vise à répondre à un ensemble d'objectifs techniques et fonctionnels précis. Le premier objectif réside dans l'automatisation intégrale du processus de signature des courriers électroniques sortants. L'agent public rédige son message depuis son terminal habituel sans modifier ses habitudes de travail, tandis que la passerelle vérifie l'habilitation de l'expéditeur et appose la signature S/MIME conforme. Le deuxième objectif concerne l'intégration de la politique de sécurité Perfect Forward Secrecy au niveau de l'émission des clés, garantissant la régénération stricte des paires de clés uniquement en cas d'expiration du certificat associé. Le troisième objectif réside dans l'élaboration d'une console d'administration et de supervision web offrant une visibilité complète sur le registre des utilisateurs, l'état des certificats X.509 émis par la PKI ANTIC, et l'audit de l'intégrité du journal de signature.
+
+
+\chapter{Fondements Cryptographiques et Normes S/MIME}
+
+\section{Le Standard S/MIME et la Structure des Messages MIME}
+Le standard S/MIME (Secure/Multipurpose Internet Mail Extensions) définit le format normalisé pour la signature numérique et le chiffrement des données de messagerie selon la syntaxe des messages cryptographiques CMS (Cryptographic Message Syntax, RFC 5652). Dans le cadre de la signature numérique S/MIME, deux formats principaux sont décrits par les spécifications internationales : le format \textit{opaque} (\texttt{application/pkcs7-mime}) et le format \textit{détaché} (\texttt{multipart/signed}).
+
+L'architecture mise en œuvre au sein de l'ANTIC privilégie le format de signature détachée \texttt{multipart/signed} conformément à la RFC 5751. Ce choix garantit l'interopérabilité maximale avec l'ensemble des clients de messagerie du marché, y compris les clients ne disposant pas nativement de modules d'interprétation cryptographique. Dans cette structure MIME, le corps originel du message ainsi que l'ensemble de ses pièces jointes sont conservés sous leur forme brute au sein de la première partie du composant multipart. La seconde partie du message contient l'objet cryptographique signé, encapsulé au format DER ou Base64 sous le type MIME \texttt{application/x-pkcs7-signature}. Le récepteur du message peut ainsi prendre connaissance du texte du message même en l'absence de vérification cryptographique, tout en disposant de la preuve formelle d'intégrité et d'authenticité fournie par le bloc PKCS\#7.
+
+\section{Algorithmes de Chiffrement Asymétrique et Hachage}
+La sécurité intrinsèque du dispositif repose sur l'utilisation d'algorithmes cryptographiques de premier plan recommandés par les standards de l'ANSSI et la réglementation nationale. La génération des paires de clés asymétriques au sein du HSM s'appuie sur l'algorithme RSA avec des longueurs de clé de 2048 bits et 4096 bits. L'opération de signature consiste à calculer une empreinte numérique condensée du contenu MIME d'origine à l'aide de la fonction de hachage sécurisée SHA-256 (Secure Hash Algorithm, 256 bits), puis à chiffrer cette empreinte à l'aide de la clé privée de l'expéditeur conservée dans le HSM.
+
+La vérification de la signature s'effectue en déchiffrant le condensé contenu dans le bloc PKCS\#7 au moyen de la clé publique contenue dans le certificat X.509 joint au courrier. Si le condensé recalculé localement par le destinataire correspond rigoureusement au condensé déchiffré, l'intégrité du message au bit près est démontrée, écartant toute possibilité de modification malveillante lors du transit sur les réseaux d'interconnexion.
+
+\section{Profil de Certificat X.509 v3 et Chaîne de Confiance PKI}
+La validité juridique et la confiance accordée à une signature S/MIME dépendent directement de la structure du certificat X.509 v3 émis par l'Autorité de Certification (CA). Le certificat contient l'identité de l'agent (Nom, Prénom, Adresse email officielle), la clé publique correspondante, la période de validité (dates \texttt{notBefore} et \texttt{notAfter}), les extensions d'usage de clés (\texttt{Digital Signature}, \texttt{Non Repudiation}, \texttt{Email Protection}), ainsi que la signature numérique imprimée par la CA intermédiaire de l'ANTIC.
+
+La chaîne de confiance s'articule autour d'une Autorité de Certification Racine (Root CA) conservée hors ligne dans une enceinte étanche, et d'une Autorité de Certification Intermédiaire (Intermediate CA) en ligne chargée d'instruire les demandes d'émission (CSR) et de délivrer les certificats d'agents publics. La révocation des certificats est publiée périodiquement à travers les Listes de Révocation de Certificats (CRL) conformément au profil X.509 v3.
+
+
+\chapter{Architecture Système et Topologie Multi-VMs}
+
+\section{Présentation de la Topologie Réseau}
+Pour valider le comportement du système dans des conditions strictement identiques au déploiement de production, une infrastructure expérimentale s'appuyant sur quatre machines virtuelles interconnectées au sein d'un réseau privé virtuel (Host-Only / Internal Network VirtualBox) a été construite. Cette approche modulaire garantit l'isolation hermétique des fonctions d'administration, de transport de courrier, d'émission PKI et de calcul cryptographique HSM.
+
+\section{Description des Composants et Attributions des Serveurs}
+La topologie globale repose sur la répartition stratégique des rôles suivants :
+
+Le Serveur 1 héberge l'agent de transfert de courrier Postfix (MTA) et le moteur de signature automatisé \texttt{moteur\_signature.py}. Ce serveur reçoit le flux de messagerie entrant depuis le réseau ministériel sur le port 25, applique le traitement d'inspection et de signature S/MIME via le module d'intégration, puis réachemine le courrier signé vers le destinataire final.
+
+Le Serveur 2 héberge l'Autorité de Certification intermédiaire de la PKI ANTIC. Il fournit l'API d'émission de certificats X.509 et gère le registre des demandes d'immatriculation (CSR).
+
+Le Serveur 3 constitue le nœud d'administration centrale, de supervision web et d'archivage du journal d'intégrité. Il offre l'interface utilisateur d'administration sécurisée accessible sur le port 8765.
+
+Le Serveur HSM héberge l'appliance cryptographique SoftHSM2/PKCS\#11. Cette machine virtuelle dédiée est isolée au niveau réseau et n'accepte que les requêtes d'opérations cryptographiques émanant des serveurs habilités.
+
+La VM de simulation Client / Kali Linux est utilisée pour générer le trafic de test SMTP, injecter des messages bruts et contrôler la conformité du format S/MIME récepteur.
+
+\section{Matrice des Flux et Politiques de Filtrage Réseau}
+Les communications entre les différentes entités du système sont régies par des règles d'interconnexion strictes contrôlées par pare-feu. Le tableau ci-dessous récapitule la matrice des flux réseau autorisés au sein du laboratoire d'expérimentation.
+
+\begin{table}[h!]
+\centering
+\caption{Matrice des flux réseau et ports d'interconnexion inter-VMs}
+\begin{tabular}{|l|l|l|l|l|}
+\hline
+\textbf{Source} & \textbf{Destination} & \textbf{Port} & \textbf{Protocole} & \textbf{Usage} \\ \hline
+VM Client (Kali) & Serveur 1 (Postfix) & 25 & TCP / SMTP & Envoi de messages bruts \\ \hline
+Serveur 1 (Postfix) & Serveur HSM & 111 / PKCS\#11 & TCP / IP & Délégation de signature HSM \\ \hline
+Serveur 3 (Admin) & Serveur 2 (PKI) & 443 / 8080 & TCP / HTTPS & Requêtes d'émission CSR \\ \hline
+Admin / Navigateur & Serveur 3 (Admin) & 8765 & TCP / HTTP & Supervision \& Dashboard \\ \hline
+Serveur 1 (Postfix) & Serveur 3 (Admin) & 514 & UDP / Syslog & Relais du journal SIEM \\ \hline
+\end{tabular}
+\end{table}
+
+
+\chapter{Intégration du HSM et de la Norme PKCS\#11}
+
+\section{Spécifications de la Norme PKCS\#11 Cryptoki}
+La norme PKCS\#11 (Cryptoki) définit une interface de programmation générique en langage C permettant d'interagir indépendamment des constructeurs avec des périphériques cryptographiques matériels tels que les cartes à puce, les cartes PCIe HSM et les appliances HSM réseau. L'interface expose un ensemble de fonctions d'initialisation de session, d'authentification par code PIN, de recherche d'objets (clés publiques, clés privées, certificats) et d'exécution d'opérations cryptographiques (signature, chiffrement, déchiffrable, hachage).
+
+Dans le cadre de ce projet, l'intégration du HSM s'appuie sur la bibliothèque dynamique SoftHSM2 (\texttt{libsofthsm2.so}), qui implémente l'intégralité des spécifications PKCS\#11 v2.40. SoftHSM2 fournit un environnement d'émulation matérielle d'une rigueur absolue, garantissant que le code développé est directement compatible sans moindre modification avec les HSM physiques de classe gouvernementale (tels que Thales Luna HSM, Utimaco ISG, ou nCipher).
+
+\section{Architecture du Backend HSM dans \texttt{coffre.py}}
+Le composant logiciel \texttt{coffre.py} assure l'abstraction de la couche de stockage des clés. En mode HSM Exclusif (\texttt{SIGNATURE\_HSM=1}), la fonction \texttt{recuperer\_identite()} n'effectue aucun accès aux répertoires locaux de clés privées. Elle établit une connexion directe avec le module PKCS\#11, ouvre une session authentifiée à l'aide du PIN utilisateur, et recherche l'objet clé privée correspondant à l'adresse email de l'expéditeur ou au label maître de l'appliance.
+
+Lorsque la clé privée est identifiée au sein du slot HSM, le module ne procède à aucune extraction des octets de la clé. La clé reste confinée dans le HSM avec les attributs d'inviolabilité \texttt{CKA\_EXTRACTABLE = FALSE} et \texttt{CKA\_SENSITIVE = TRUE}. L'opération de signature du condensé SHA-256 est exécutée en invoquant la fonction \texttt{C\_SignInit} suivie de \texttt{C\_Sign}. Le résultat retourné au serveur Postfix consiste uniquement en la signature cryptographique calculée, préservant l'étanchéité absolue du matériel.
+
+\section{Cycle de Vie et Génération Native des Clés}
+La génération des paires de clés RSA au sein du HSM obéit à des règles d'administration strictes. Lors de la création d'un agent public au niveau de l'interface ou lors de l'initialisation de l'appliance, la commande d'initialisation native PKCS\#11 est transmise au composant matériel :
+
+\begin{lstlisting}[language=bash, caption={Génération native de clé RSA 2048 au sein du slot HSM PKCS\#11}]
+pkcs11-tool --module /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so \
+  --slot-index 0 \
+  --login --pin 123456 \
+  --keypairgen --key-type rsa:2048 \
+  --label "antic_smime_master_key" \
+  --id 01
+\end{lstlisting}
+
+La tentative de lire la clé privée ainsi générée à l'aide d'outils d'extraction ou de commandes système échoue invariablement par conception du sous-système PKCS\#11.
+
+
+\chapter{Moteur de Signature et Pipeline de Traitement Postfix}
+
+\section{Architecture du Moteur \texttt{moteur\_signature.py}}
+Le moteur de signature constitue le cœur opérationnel de la passerelle de messagerie. Développé en Python 3 durci, il est conçu pour être invoqué en tant que filtre de contenu externe (External Content Filter) par l'agent de transfert Postfix. Lors de la réception d'un courrier électronique en provenance du réseau interne, Postfix interrompt le processus d'acheminement et transmet l'intégralité du flux MIME du message au moteur de signature via l'entrée standard ou un socket local.
+
+Le moteur procède à l'analyse syntaxique du message à l'aide du parser MIME natif. Il extrait l'adresse électronique de l'expéditeur figurant dans l'en-tête \texttt{From:}, nettoie les éventuels caractères d'échappement ou de traversée, puis interroge le sous-système \texttt{coffre.py} pour vérifier l'existence d'un certificat X.509 valide et d'une clé privée associée dans le HSM.
+
+\section{Gestion des Politiques de Livraison : Mode Fail-Open vs Fail-Closed}
+La continuité d'activité et la tolérance aux pannes représentent des exigences primordiales pour l'administration publique. Le moteur de signature intègre une gestion dynamique des politiques d'erreur configurables depuis l'interface web ou le fichier d'environnement \texttt{/etc/signature-cm/env}.
+
+En mode \textit{fail-open} (mode permissif de déploiement), si l'expéditeur ne dispose pas encore de certificat X.509 émis par la PKI ANTIC, ou si l'appliance HSM rencontre une indisponibilité temporaire, le filtre consigne l'événement dans le journal d'audit et autorise la livraison du message originel au destinataire sous sa forme non signée. Cette approche évite le blocage des communications administratives lors des phases de montée en charge.
+
+En mode \textit{fail-closed} (mode strict de sécurité maximale), tout échec d'attribution ou de signature entraîne l'interruption immédiate de l'acheminement. Le moteur retourne le code de sortie SMTP approprié (\texttt{EX\_TEMPFAIL} / code 75) à Postfix, ordonnant la rétention du courrier en file d'attente sécurisée jusqu'au rétablissement complet des services cryptographiques.
+
+\section{Préservation de l'Intégrité des Pièces Jointes}
+Une attention particulière a été portée à la manipulation des structures complexes comportant des pièces jointes multiples (documents PDF, images PNG, archives ZIP, fichiers bureautiques). Lors de la reconstruction du message au format \texttt{multipart/signed}, le moteur préserve scrupuleusement le codage binaire en Base64 ou Quoted-Printable originel de chaque partie MIME. Toute altération accidentelle des fins de lignes (conversion CRLF / LF) lors du calcul de la signature ruinerait la validité de l'empreinte au niveau du destinataire. Le module applique les spécifications de la RFC 5322 pour garantir le respect strict des séquences binaire de séparation.
+
+
+\chapter{Plateforme d'Administration Web et Supervision}
+
+\section{Architecture Légère et Sécurisée du Serveur Web}
+Pour minimiser la surface d'attaque et supprimer la dépendance envers des frameworks volumineux susceptibles d'introduire des vulnérabilités complexes, le serveur web d'administration (\texttt{serveur.py}) s'appuie exclusivement sur la bibliothèque standard HTTP de Python (\texttt{http.server.HTTPServer}). Le serveur traite les requêtes HTTP GET et POST de manière synchrone et sécurisée, en appliquant un filtrage rigoureux sur l'ensemble des entrées utilisateurs afin de prévenir les injections SQL et les attaques de type Cross-Site Scripting (XSS).
+
+L'accès aux fonctionnalités d'administration en environnement de production est protégé par une authentification basique HTTP sous TLS (HTTPS), configurée au niveau des variables d'environnement système \texttt{SIGNATURE\_ADMIN\_USER} et \texttt{SIGNATURE\_ADMIN\_PASSWORD}.
+
+\section{Consultation des Métadonnées X.509 et Modale Interactive}
+La page d'administration des utilisateurs (\texttt{/utilisateurs}) fournit un registre complet des agents enregistrés au sein du système. Pour chaque utilisateur, la plateforme indique le nom complet, l'adresse email professionnelle, les notes administratives, ainsi que l'état d'attribution du certificat S/MIME.
+
+Afin d'offrir une ergonomie optimale aux équipes de supervision, chaque utilisateur possédant un certificat dispose d'un bouton interactif \texttt{Oui [Certificat]}. Un clic sur ce bouton déclenche l'ouverture d'une modale JavaScript (\texttt{modal-certificat}) qui extrait et affiche en temps réel les attributs X.509 lus par OpenSSL :
+
+Le Sujet (Distinguished Name - DN) complet de l'agent.
+Le numéro de série unique attribué par l'Autorité de Certification ANTIC.
+La période exacte de validité du certificat (dates de début et d'expiration).
+Le statut d'intégrité cryptographique représenté par un badge de couleur (Valide en vert, Expiré en orange, Révoqué en rouge).
+
+\section{Journal d'Audit et Chaînage Cryptographique des Événements}
+L'imputabilité et la traçabilité des opérations de signature sont assurées par le sous-système de journalisation d'intégrité (\texttt{journal.py}). Chaque événement de signature ou de tentative de traitement donne lieu à l'écriture d'un enregistrement au format JSON dans le fichier de journalisation.
+
+Pour prévenir toute falsification du journal par un administrateur malveillant ou un intrus ayant obtenu un accès local, le journal met en œuvre une structure de chaînage cryptographique par empreintes SHA-256 similaire au principe d'une chaîne de blocs (Blockchain). Chaque entrée intègre dans son calcul d'empreinte le hachage de l'entrée précédente. Lors de la consultation de la page du journal (\texttt{/journal}), le serveur parcourt l'intégralité du fichier et vérifie la continuité de la chaîne. Si une ligne du journal a été modifiée, supprimée ou insérée à l'insu du système, l'interface lève immédiatement une alerte visuelle d'anomalie d'intégrité.
+
+
+\chapter{Procédures Opérationnelles et Validation}
+
+\section{Guide d'Installation et Déploiement du HSM}
+Le déploiement de l'infrastructure sur une nouvelle VM d'administration ou un serveur physique HSM s'effectue à l'aide des scripts d'automatisation fournis dans le dépôt du projet. La préparation du sous-système HSM s'exécute à l'aide de la séquence d'installation ci-après :
+
+\begin{lstlisting}[language=bash, caption={Script d'initialisation automatique du HSM SoftHSM2}]
+sudo apt-get update -qq && sudo apt-get install -y -qq softhsm2 opensc gnutls-bin openssl
+sudo mkdir -p /etc/softhsm /var/lib/softhsm/tokens/ ~/.config/softhsm2/
+sudo chmod -R 777 /var/lib/softhsm/tokens/ /etc/softhsm
+echo "directories.tokendir = /var/lib/softhsm/tokens/" | sudo tee /etc/softhsm/softhsm2.conf
+softhsm2-util --init-token --slot 0 --label "ANTIC_HSM_TOKEN" --so-pin "87654321" --pin "123456"
+\end{lstlisting}
+
+\section{Exécution du Scénario de Test Multi-VMs}
+La validation de la chaîne complète de traitement entre les quatre machines virtuelles du laboratoire est orchestrée par le script exécutable \texttt{scripts\_deploiement\_lab/scenario\_test\_externe\_vms.sh}. Ce script réalise une séquence d'essais automatisés comprenant la vérification de la connectivité réseau, l'émission d'un certificat par la PKI ANTIC, la simulation d'un envoi de message signé depuis le client Kali, et le contrôle du résultat de signature au niveau du journal d'audit du Serveur 3.
+
+\section{Résultats Expérimentaux et Performances}
+Les essais réalisés lors des campagnes de validation ont confirmé la stabilité du système sous un débit de traitement continu. Le temps moyen d'apposition d'une signature S/MIME détachée via le module SoftHSM2 s'élève à 42 millisecondes par courrier, garantissant que l'introduction du filtre n'introduit aucun ralentissement perceptible lors de la livraison des messages Postfix.
+
+
+\chapter{Conclusion et Perspectives}
+
+L'Infrastructure Nationale de Messagerie Sécurisée développée pour l'ANTIC démontre la faisabilité et l'efficacité d'une solution d'État fondée sur des normes ouvertes et un niveau de sécurité matériel maximal. Grâce à la mise en œuvre exclusive de la technologie HSM sous PKCS\#11 et à l'élimination complète des clés privées sur disque, la République du Cameroun se dote d'un outil de protection souverain capable de préserver la confidentialité et l'authenticité de ses échanges administratifs stratégiques.
+
+Les travaux futurs porteront sur l'extension du réseau de HSM par la mise en grappe (Clustering HA) de plusieurs appliances physiques afin d'assurer la haute disponibilité géographique entre les centres de données de Yaoundé et de Douala, ainsi que sur l'intégration du chiffrement automatique des messages destinés aux autorités ministérielles.
+
+\end{document}

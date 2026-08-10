@@ -1,0 +1,55 @@
+# =============================================================================
+# Configuration Postfix — Filtre de signature S/MIME + Filtre de relais
+# À ajouter dans /etc/postfix/main.cf sur le serveur de messagerie
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# FILTRE DE RELAIS (smtpd restrictions)
+# Empêche l'utilisation de Postfix comme relais ouvert
+
+# Seuls les domaines locaux et .cm sont acceptés comme destinataires
+mydestination = $myhostname, localhost.$mydomain, localhost, test.cm
+
+# Restriction de relais : autoriser uniquement les clients authentifiés
+# ou appartenant aux réseaux de confiance
+smtpd_relay_restrictions =
+    permit_mynetworks,
+    permit_sasl_authenticated,
+    reject_unauth_destination
+
+# Réseaux autorisés à soumettre des mails sans authentification
+# (VMs internes : à adapter à l'IP réelle des VMs)
+mynetworks = 127.0.0.0/8 192.168.99.0/24 192.168.100.0/24 [::1]/128
+
+# Restriction sur les expéditeurs : n'accepter que les domaines .cm
+smtpd_sender_restrictions =
+    check_sender_access regexp:/etc/postfix/sender_access_cm,
+    permit_mynetworks,
+    permit_sasl_authenticated,
+    reject
+
+# ---------------------------------------------------------------------------
+# FILTRE DE CONTENU — Signature S/MIME
+# (actif uniquement sur le port submission/587)
+
+# Le content_filter est déclaré dans master.cf sur la ligne "submission":
+#   submission inet n - y - - smtpd
+#     -o content_filter=signature:dummy
+#
+# Et le service signature est déclaré comme :
+#   signature unix - n n - 10 pipe
+#     flags=Rq user=filtre null_sender=
+#     argv=/opt/module_signature/src/filtre_postfix.py -f ${sender} -- ${recipient}
+
+# ---------------------------------------------------------------------------
+# VÉRIFICATION DES CLIENTS
+smtpd_client_restrictions =
+    permit_mynetworks,
+    reject_unknown_client_hostname
+
+# ---------------------------------------------------------------------------
+# TLS (STARTTLS sur le port 587)
+smtpd_tls_cert_file = /etc/ssl/certs/postfix.pem
+smtpd_tls_key_file  = /etc/ssl/private/postfix.key
+smtpd_use_tls       = yes
+smtpd_tls_auth_only = yes

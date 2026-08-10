@@ -1,0 +1,8 @@
+# Éléments générés — ne jamais versionner de clés privées
+data/
+*.db
+coffre/
+pki/ca/
+journal/
+__pycache__/
+*.pyc

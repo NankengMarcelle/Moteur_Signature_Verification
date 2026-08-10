@@ -1,0 +1,16 @@
+From: Agent Un Demo <agent1@test.cm>
+To: Agent Deux Demo <agent2@test.cm>
+Subject: Note de service - test de signature
+Date: Mon, 27 Jul 2026 09:00:00 +0100
+Message-ID: <test-nominal-001@test.cm>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Bonjour,
+
+Ceci est un message de test du module de signature S/MIME
+du service de messagerie nationale « .cm ».
+
+Cordialement,
+Agent Un

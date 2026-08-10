@@ -1,0 +1,358 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{geometry}
+\geometry{top=2.5cm,bottom=2.5cm,left=2.5cm,right=2.5cm}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{microtype}
+\usepackage{listings}
+
+\definecolor{primary}{RGB}{15, 76, 129}
+\definecolor{secondary}{RGB}{40, 116, 166}
+\definecolor{darkgray}{RGB}{50, 50, 50}
+\definecolor{lightbg}{RGB}{245, 247, 250}
+\definecolor{codebg}{RGB}{240, 242, 245}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=primary,
+    urlcolor=secondary,
+    pdftitle={Rapport Technique : Moteur de Signature S/MIME et Filtrage Postfix},
+    pdfauthor={Équipe Technique ANTIC / MINFOPRA}
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{\textcolor{darkgray}{\small Rapport Technique — Moteur S/MIME \& Filtrage Postfix}}
+\lhead{\textcolor{darkgray}{\small Infrastructure Nationale S/MIME}}
+\rfoot{\thepage}
+\lfoot{\textcolor{darkgray}{\small République du Cameroun — ANTIC / MINFOPRA}}
+
+\titleformat{\section}{\Large\bfseries\color{primary}}{\thesection}{1em}{}
+\titleformat{\subsection}{\large\bfseries\color{secondary}}{\thesubsection}{1em}{}
+\titleformat{\subsubsection}{\bfseries\color{darkgray}}{\thesubsubsection}{1em}{}
+
+\lstset{
+    backgroundcolor=\color{codebg},
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    captionpos=b,
+    frame=single,
+    rulecolor=\color{lightgray}
+}
+
+\begin{document}
+
+\begin{titlepage}
+    \centering
+    \vspace*{1cm}
+    
+    {\Huge \bfseries \color{primary} RÉPUBLIQUE DU CAMEROUN} \\[0.3cm]
+    {\large \itshape Paix — Travail — Patrie} \\[0.2cm]
+    \rule{0.5\textwidth}{0.5pt} \\[0.5cm]
+    
+    {\Large \bfseries Agence Nationale des Technologies de l'Information et de la Communication (ANTIC)} \\[0.2cm]
+    {\large Ministère de la Fonction Publique et de la Réforme Administrative (MINFOPRA)} \\[2cm]
+    
+    {\huge \bfseries \color{primary} RAPPORT TECHNIQUE DÉTAILLÉ} \\[0.5cm]
+    {\Large \bfseries Architecture du Moteur de Signature S/MIME et Analyse Comparative des Méthodes de Filtrage Postfix} \\[1.5cm]
+    
+    \begin{center}
+    \begin{tabular}{ll}
+        \textbf{Auteur :} & Équipe d'Ingénierie Cryptographique \\
+        \textbf{Équipement ciblés :} & Serveur 1 (Postfix / Moteur), Serveur 2 (PKI), Serveur 3 (Admin / Audit), VM HSM \\
+        \textbf{Version :} & 2.0 (Production \& Recette) \\
+        \textbf{Date :} & \today \\
+    \end{tabular}
+    \end{center}
+    
+    \vfill
+    {\small \color{darkgray} Document confidentiel — À l'usage exclusif de la DSI et des équipes d'exploitation du MINFOPRA.}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+\section{Introduction et Contexte de Sécurité}
+
+Dans le cadre de la sécurisation des échanges électroniques de l'État du Cameroun, l'infrastructure de messagerie institutionnelle du domaine \texttt{@minfopra.cm} a été équipée d'un système de signature électronique transparente S/MIME v3.2 (RFC 8551). 
+
+Ce document apporte une explication exhaustive et rigoureuse du fonctionnement interne du **Moteur de Signature S/MIME** hébergé sur le **Serveur 1**, du rôle du **filtre d'interception Postfix**, de leurs modes d'interaction, ainsi qu'une analyse comparative approfondie des différents mécanismes d'accrochage de filtres supportés par Postfix. Il traite également de la problématique cruciale de la confiance et de la sécurité de la réinjection des messages post-filtrage.
+
+---
+
+\section{Fonctionnement Détaillé du Moteur de Signature sur le Serveur 1}
+
+Le moteur de signature (\texttt{moteur\_signature.py}) constitue le cœur cryptographique opérationnel du système. Son rôle principal est d'intercepter les e-mails sortants bruts générés par les agents administratifs et d'y apposer une signature numérique S/MIME conforme aux normes de la PKI ANTIC sans altérer l'expérience utilisateur.
+
+\subsection{Cycle de Traitement d'un Message E-mail}
+
+Le traitement d'un message par le moteur s'effectue en six étapes séquentielles strictes :
+
+\begin{enumerate}[leftmargin=*]
+    \item **Réception du Flux Brut (RFC 5322)** : Le moteur lit l'intégralité du message MIME depuis le flux d'entrée standard (\texttt{sys.stdin.buffer.read()}).
+    \item **Analyse Syntaxique et Normalisation** : Il extrait les en-têtes \texttt{From:}, \texttt{To:}, \texttt{Subject:} et vérifie l'appartenance du domaine de l'émetteur. Les adresses sont normalisées au format canonique (ex: \texttt{agent.public@minfopra.cm}).
+    \item **Inspection de l'État du Certificat et de la Clé** :
+        \begin{itemize}
+            \item En mode fichiers (\texttt{SIGNATURE\_HSM=0}), le moteur consulte le coffre chiffré (\texttt{coffre.py}) pour charger le certificat X.509 (\texttt{cert.pem}) et la clé privée RSA (\texttt{cle.pem}) associés à l'agent émetteur.
+            \item En mode HSM matériel (\texttt{SIGNATURE\_HSM=1}), le moteur initialise une session PKCS\#11 vers l'appliance HSM (\texttt{192.168.56.8}) afin d'exécuter l'opération d'empreinte chiffrée (\texttt{CKM\_RSA\_PKCS\_PSS}) directement dans le composant matériel sécurisé.
+        \end{itemize}
+    \item **Fabrication du Message Multipart/Signed** : Le message original (corps texte/HTML et pièces jointes réelles) est enveloppé dans une structure MIME multipartite détachée \texttt{multipart/signed; protocol="application/pkcs7-signature"; micalg="sha-256"}.
+    \item **Chaînage et Journalisation Cryptographique** : Chaque transaction fait l'objet d'une entrée instantanée dans le journal d'audit (\texttt{journal.py}). L'empreinte du message, l'horodatage UTC et le statut de la signature sont scellés par un hachage SHA-256 chaîné à l'entrée précédente (blockchain d'audit).
+    \item **Politique de Repli (Fail-Open / Fail-Closed)** :
+        \begin{itemize}
+            \item **Fail-Open (Par défaut en recette)** : Si l'émetteur n'a pas encore de certificat ou en cas d'indisponibilité temporaire, le message est transmis non signé pour garantir la continuité du service public.
+            \item **Fail-Closed (Production stricte)** : En cas d'échec technique, le message est rejeté temporairement (\texttt{EX\_TEMPFAIL} / Code SMTP 451) pour forcer Postfix à conserver le mail dans sa file d'attente.
+        \end{itemize}
+\end{enumerate}
+
+---
+
+\section{Interaction entre Postfix, le Filtre Pipe et le Moteur}
+
+Le couplage entre le serveur de messagerie Postfix et le moteur de signature repose sur le mécanisme de filtrage avancé par tuyau (Pipe Filter / Content Filter).
+
+\subsection{Schéma d'Interaction et Flux d'Information}
+
+Le cheminement d'un e-mail à travers les composants du Serveur 1 s'établit comme suit :
+
+\begin{center}
+\small
+\textbf{Client SMTP} $\longrightarrow$ \textbf{Postfix (:25)} $\longrightarrow$ \textbf{File d'Attente} $\longrightarrow$ \textbf{Filtre Pipe} $\longrightarrow$ \textbf{Moteur Signature} $\longrightarrow$ \textbf{Loopback (:10026)} $\longrightarrow$ \textbf{MTA Sortant}
+\end{center}
+
+\subsection{Configuration dans Postfix (\texttt{master.cf} et \texttt{main.cf})}
+
+Dans \texttt{/etc/postfix/main.cf} :
+\begin{lstlisting}[language=bash]
+# Redirection de tous les messages sortants vers le filtre de signature
+content_filter = signature_filter:dummy
+\end{lstlisting}
+
+Dans \texttt{/etc/postfix/master.cf} :
+\begin{lstlisting}[language=bash]
+# Declaration du service de filtrage
+signature_filter unix - n n - - pipe
+  flags=Fq user=signature null_sender=
+  argv=/usr/bin/python3 /home/signature/moteur_signature.py ${sender} ${recipient}
+
+# Service de reinjection securise (Port 10026 sur Loopback)
+127.0.0.1:10026 inet n - n - - smtpd
+  -o content_filter=
+  -o local_recipient_maps=
+  -o relay_recipient_maps=
+  -o smtpd_restriction_classes=
+  -o smtpd_client_restrictions=
+  -o smtpd_helo_restrictions=
+  -o smtpd_sender_restrictions=
+  -o smtpd_recipient_restrictions=permit_mynetworks,reject
+  -o mynetworks=127.0.0.0/8
+  -o smtpd_authorized_xforward_hosts=127.0.0.1
+\end{lstlisting}
+
+---
+
+\section{Tableau Comparatif des Méthodes d'Accrochage de Filtres sur Postfix}
+
+Postfix offre quatre architectures majeures pour connecter des modules externes de traitement de courriels. Le tableau ci-dessous analyse rigoureusement chaque méthode selon des critères de sécurité, de performance et d'exploitation.
+
+\begin{table}[h!]
+\centering
+\small
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{p{3cm}p{3cm}p{3cm}p{3cm}p{3cm}}
+\toprule
+\textbf{Critères} & \textbf{Pipe Filter (Méthode Actuelle)} & \textbf{Protocol Milter (Libmilter API)} & \textbf{SMTP Proxy Before-Queue} & \textbf{After-Queue SMTP Proxy} \\
+\midrule
+\textbf{Mécanisme d'Échange} & Tuyau système (\texttt{stdin}/\texttt{stdout}) via processus enfant. & Sockets UNIX/TCP bilatéraux en cours de session. & Proxy TCP intermédiaire placé avant la file d'attente. & Réinjection SMTP externe via port dédié (10026). \\
+\midrule
+\textbf{Latence \& Performance} & Moyen (Création de processus Python à chaque mail). & \textbf{Excellente} (Processus résident, mémoire partagée). & Élevée (Blocage de la session SMTP cliente). & Bon (Traitement asynchrone hors file principale). \\
+\midrule
+\textbf{Isolation des Privilèges} & \textbf{Maximale} (Exécution sous un compte non-root \texttt{signature}). & Moyenne (Dépend du démon Milter exécuté). & Élevée (Proxy isolé dans un conteneur/chroot). & Élevée (Séparation complète du démon Postfix). \\
+\midrule
+\textbf{Support HSM PKCS\#11} & **Très Simple** (Accès direct aux cartes et drivers PKCS\#11). & Complexe (Nécessite la gestion du multi-threading). & Complexe (Nécessite un parser MIME complet). & Simple (Intégrable dans le wrapper Python). \\
+\midrule
+\textbf{Gestion des Échecs} & Souple (\texttt{fail-open} ou \texttt{EX\_TEMPFAIL} en exit code). & Rejet immédiat SMTP (Codes 4xx / 5xx en temps réel). & Rejet en temps réel lors du dialogue SMTP. & Gestion par file d'attente différée (Deferred Queue). \\
+\midrule
+\textbf{Complexité Code} & \textbf{Très Faible} (Scripts Python standards). & Élevée (Binding C / Libmilter spécifique). & Très Élevée (Réimplémentation du protocole SMTP). & Moyenne (Gestionnaire d'événements réseau). \\
+\bottomrule
+\end{tabular}
+\caption{Comparaison des architectures d'intégration de filtres sur Postfix.}
+\end{table}
+
+---
+
+\section{Confiance, Sécurité de la Réinjection et Bonnes Pratiques}
+
+\subsection{Comment Postfix fait-il confiance au message réinjecté ?}
+
+Lorsqu'un message a été signé par le moteur, il doit être transmis au MTA destinataire final. Cette réinjection s'effectue via une connexion SMTP locale sur \texttt{127.0.0.1:10026}.
+
+Postfix accorde sa confiance au message réinjecté grâce à quatre contrôles de sécurité :
+
+1. **Restriction Strictement Locale (\texttt{mynetworks = 127.0.0.0/8})** : Le port 10026 n'écoute que sur la boucle locale. Toute tentative d'accès depuis le réseau extérieur est immédiatement bloquée au niveau de la couche transport TCP.
+2. **Désactivation du Filtrage Secondaire (\texttt{-o content\_filter=})** : Cette directive est fondamentale : elle informe Postfix que les messages arrivant sur le port 10026 ont *déjà été filtrés*. Sans cette directive, le message serait réinjecté dans le moteur de signature à l'infini, créant une boucle de traitement mortelle (Mail Loop).
+3. **Conservation des En-têtes Émetteurs (\texttt{XFORWARD})** : Grâce à la directive \texttt{smtpd\_authorized\_xforward\_hosts=127.0.0.1}, le moteur transmet les coordonnées de l'expéditeur original sans que le serveur 1 n'altère le chemin de retour (Return-Path).
+
+\subsection{Évaluation : Est-ce une Bonne Pratique de Sécurité ?}
+
+**Oui, l'architecture choisie est conforme aux recommandations ANSSI et IETF**, à condition de respecter trois principes fondamentaux :
+
+\begin{itemize}[leftmargin=*]
+    \item **Principe du Moindre Privilège** : Le moteur de signature s'exécute sous un compte système dédié sans privilège root (\texttt{user=signature}). Même si un e-mail malveillant tentait de créer une vulnérabilité dans le parser MIME, l'attaquant n'obtiendrait aucun accès aux fichiers système de Postfix ni à la configuration système.
+    \item **Isolation Cryptographique du HSM** : En mode production (\texttt{SIGNATURE\_HSM=1}), les clés privées RSA ne quittent **jamais** le matériel HSM (\texttt{192.168.56.8}). Le moteur n'envoie qu'un condensat SHA-256 et reçoit la signature scellée, éliminant tout risque de fuite de clé maîtresse sur le réseau.
+    \item **Inviolabilité du Journal d'Audit** : Le registre des signatures utilise une structure de blocs SHA-256 chaînés. Toute modification ultérieure d'un message signé ou du journal d'audit est immédiatement détectée par la console de supervision du Serveur 3.
+\end{itemize}
+
+---
+
+\section{Alternatives au Stockage Local des Certificats et Clés Privées}
+
+Bien que le stockage dans un coffre de fichiers local sur le Serveur 1 réponde aux besoins de recette et de démonstration, le déploiement en production d'une infrastructure nationale offre cinq alternatives majeures de gestion et de centralisation des certificats et clés privées :
+
+\begin{enumerate}[leftmargin=*]
+    \item **Annuaire LDAP / Active Directory (Standard RFC 4523)** :
+        \begin{itemize}
+            \item **Mécanisme** : Les certificats publics X.509 des utilisateurs sont directement publiés dans l'annuaire d'entreprise sous l'attribut standard \texttt{userCertificate;binary}.
+            \item **Avantage** : Interrogation en temps réel par le moteur de signature et synchronisation automatique avec la gestion des identités de l'État.
+        \end{itemize}
+    \item **Stockage SAN / NAS Centralisé (iSCSI / NFS)** :
+        \begin{itemize}
+            \item **Mécanisme** : Le répertoire du coffre est un point de montage réseau lié à une baie de stockage dédiée (ex: HP SAN MSA 2050).
+            \item **Avantage** : Permet la haute disponibilité (HA) et le partage d'un coffre unique entre plusieurs serveurs Postfix en cluster.
+        \end{itemize}
+    \item **Base de Données Relationnelle Sécurisée (PostgreSQL / SQL)** :
+        \begin{itemize}
+            \item **Mécanisme** : Les certificats et paires de clés chiffrées sont stockés sous forme de BLOBs dans une base SQL centralisée.
+            \item **Avantage** : Indexation rapide, sauvegardes automatisées par snapshots SQL et réplication multi-site.
+        \end{itemize}
+    \item **Appliance HSM Matériel Réseau (PKCS\#11)** :
+        \begin{itemize}
+            \item **Mécanisme** : Les clés privées résident exclusivement dans la mémoire sécurisée d'un HSM physique (ex: Thales Luna, Utimaco).
+            \item **Avantage** : Certification FIPS 140-2 Level 3 / CC EAL4+. Impossibilité d'extraire les clés privées, même en cas de compromission root du Serveur 1.
+        \end{itemize}
+    \item **Coffre-fort Numérique KMS / HashiCorp Vault** :
+        \begin{itemize}
+            \item **Mécanisme** : Utilisation d'un moteur de secrets centralisé (Vault Transit Engine) fournissant des clés éphémères et un chiffrement au repos.
+            \item **Avantage** : Traçabilité absolue des accès et rotation automatique des paires de clés.
+        \end{itemize}
+\end{enumerate}
+
+\subsection{Organisation des Objets Cryptographiques au Sein du HSM (PKCS\#11)}
+
+Dans la norme PKCS\#11 des appliances HSM, chaque identité numérique créée comprend deux objets distincts associés sous un même identifiant (\texttt{ID}) et une même étiquette (\texttt{Label}, ex: \texttt{antic\_smime\_master\_key}) :
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{L'objet Clé Privée (\texttt{CKO\_PRIVATE\_KEY})} : 
+        \begin{itemize}
+            \item *Attributs PKCS\#11* : \texttt{CKA\_PRIVATE = True} et \texttt{CKA\_SENSITIVE = True}.
+            \item *Comportement de sécurité* : La clé privée réside exclusivement dans la puce physique scellée du HSM. Elle ne peut en aucun cas être lue ni extraite du HSM.
+        \end{itemize}
+    \item \textbf{L'objet Certificat (\texttt{CKO\_CERTIFICATE})} :
+        \begin{itemize}
+            \item *Attributs PKCS\#11* : \texttt{CKA\_PRIVATE = False}.
+            \item *Comportement de sécurité* : Le certificat public X.509 réside dans la mémoire du HSM et l'application (le moteur de signature) peut le lire à tout moment via l'API \texttt{C\_GetAttributeValue}.
+        \end{itemize}
+\end{itemize}
+
+\textbf{Avantages du stockage conjoint au sein du HSM :}
+\begin{enumerate}
+    \item \textbf{Liaison Inviolable} : La clé privée et le certificat correspondant ne peuvent pas être séparés ou désynchronisés.
+    \item \textbf{Sauvegarde Réseau Unique} : Lors des opérations de réplication du HSM vers un nœud de secours, la paire *(Clé Privée + Certificat)* est sauvegardée en une transaction atomique sécurisée.
+    \item \textbf{Performance d'Accès} : Le Serveur 1 ouvre une unique session PKCS\#11 vers le HSM, extrait le certificat public pour l'enveloppe S/MIME et demande le calcul de l'empreinte chiffrée dans le même échange.
+\end{enumerate}
+
+\textbf{Prise en charge dans le coffre (\texttt{coffre.py}) :} \\
+Le module d'accès au coffre tente en priorité d'extraire le certificat public directement depuis le HSM (\texttt{CKO\_CERTIFICATE}). Si le certificat n'est pas encore importé dans le HSM, le système bascule automatiquement et de manière transparente sur le fichier de secours local (\texttt{cert.pem}).
+
+\subsection{Identification des Objets et Processus de Renouvellement dans le HSM}
+
+\subsubsection{1. Comment le HSM identifie-t-il les clés et certificats d'un utilisateur ?}
+
+Au sein de la puce ou mémoire sécurisée du HSM, le référencement et l'association des objets cryptographiques à un agent s'appuient sur deux attributs PKCS\#11 indissociables :
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{L'Étiquette Textuelle (\texttt{CKA\_LABEL})} : Contient l'identifiant unique de l'agent (son adresse e-mail institutionnelle \texttt{agent@domaine.cm}). C'est le critère principal de recherche utilisé par la fonction \texttt{C\_FindObjectsInit} du moteur de signature.
+    \item \textbf{L'Identifiant Binaire (\texttt{CKA\_ID})} : Chaîne binaire unique (généralement l'empreinte SHA-1 de la clé publique de l'agent ou un UUID). Le HSM utilise cet identifiant interne pour lier de manière stricte l'objet \texttt{CKO\_PRIVATE\_KEY} et l'objet \texttt{CKO\_CERTIFICATE} d'un même agent.
+\end{itemize}
+
+Lorsqu'un e-mail émis par \texttt{agent@domaine.cm} est traité, le moteur filtre la session PKCS\#11 par \texttt{CKA\_LABEL = "agent@domaine.cm"}. Le HSM retourne immédiatement les pointeurs vers le certificat et la clé privée correspondants.
+
+\subsubsection{2. Processus de Renouvellement d'un Certificat Expiré}
+
+Le renouvellement d'un certificat d'agent arrivé à échéance suit un flux automatisé en 5 étapes sans aucune interruption du service de messagerie (Zero-Downtime Hot Reload) :
+
+\begin{enumerate}[leftmargin=*]
+    \item \textbf{Détection Anticipée de l'Expiration} : Le sous-système de surveillance (\texttt{surveillance.py} sur le Serveur 3) alerte la DSI $N$ jours avant la date de fin de validité du certificat X.509 de l'agent.
+    \item \textbf{Génération Obligatoire d'une Nouvelle Paire de Clés (PFS)} :
+        \begin{itemize}
+            \item Conformément aux exigences de sécurité nationale, le réemploi d'une ancienne clé privée est strictement proscrit lors du renouvellement.
+            \item Une \textbf{nouvelle paire de clés RSA (4096 bits / 2048 bits)} est générée soit directement dans le HSM sous un nouvel identifiant binaire \texttt{CKA\_ID}, soit dans le coffre sécurisé (\texttt{renouveler\_agent()}).
+            \item L'ancienne clé privée est archivée/révoquée et une nouvelle demande CSR est fabriquée avec la nouvelle clé publique.
+        \end{itemize}
+    \item \textbf{Émission par l'API PKI ANTIC (Serveur 2)} : La CSR est transmise à l'API de l'Autorité de Certification via \texttt{POST /api/v1/certificats/emettre}. Le Serveur 2 valide et délivre le nouveau certificat X.509 signé.
+    \item \textbf{Remplacement Atomique dans le HSM} :
+        \begin{itemize}
+            \item Le nouveau certificat X.509 est importé dans le HSM via \texttt{C\_CreateObject}.
+            \item L'ancien certificat expiré est supprimé ou archivé avec l'attribut de validité révoqué. Le nouvel objet \texttt{CKO\_CERTIFICATE} prend la suite sous le même \texttt{CKA\_LABEL}.
+        \end{itemize}
+    \item \textbf{Prise en Charge Immédiate par le Moteur (Serveur 1)} : À l'envoi du courriel suivant, le moteur de signature extrait automatiquement la nouvelle valeur du certificat depuis le HSM sans qu'aucun redémarrage du service Postfix ni du moteur ne soit nécessaire.
+\end{enumerate}
+
+\begin{table}[h!]
+\centering
+\small
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{p{3.5cm}p{2.5cm}p{2.5cm}p{5.5cm}}
+\toprule
+\textbf{Méthode de Stockage} & \textbf{Niveau de Sécurité} & \textbf{Scalabilité} & \textbf{Cas d'Usage Recommandé} \\
+\midrule
+\textbf{Fichiers locaux (Serveur 1)} & Moyen & Limitée (1 nœud) & Phase de recette, démonstration et maquette. \\
+\midrule
+\textbf{Annuaire LDAP / AD} & Élevé & Excellente & Annuaire d'État centralisé et annuaire d'organisation. \\
+\midrule
+\textbf{Baie SAN / NAS Partagée} & Élevé & Très Bonne & Infrastructure multi-VM Postfix en cluster HA. \\
+\midrule
+\textbf{Base de données SQL} & Élevé & Bonne & Intégration avancée avec les applications web. \\
+\midrule
+\textbf{HSM Matériel (PKCS\#11)} & \textbf{Maximal (FIPS 140-2)} & Excellente & \textbf{Production nationale gouvernementale stricte.} \\
+\bottomrule
+\end{tabular}
+\caption{Tableau comparatif des alternatives de stockage des certificats et clés.}
+\end{table}
+
+---
+
+\section{Architecture de l'Interface Web et Console d'Administration}
+
+L'interface web d'administration de la plateforme S/MIME (\texttt{Serveur 3}) offre une console d'exploitation centralisée et ergonomique, articulée autour d'un panneau latéral (\textit{sidebar}) structuré en 5 modules distincts :
+
+\begin{enumerate}
+    \item \textbf{Utilisateurs} (\texttt{/utilisateurs}) : Tableau récapitulatif des comptes de messagerie enregistrés en base de données SQLite (\texttt{.cm}). Pour chaque agent, l'interface présente de manière dynamique : son Nom, Prénom, Email, la présence d'un certificat (Oui/Non), son état cryptographique (Valide, Expiré, Révoqué, Absent) ainsi que la présence de sa clé privée (Oui/Non).
+    \item \textbf{Génération clé privée} (\texttt{/generer-cle}) : Formulaire d'attribution et de génération de la paire de clés RSA (2048/4096 bits) pour un utilisateur de la base de données. La génération produit exclusivement la paire de clés privée/publique (et sa CSR) sans émettre de certificat X.509.
+    \item \textbf{Attribuer certificat} (\texttt{/attribuer-certificat}) : Module d'émission et d'association automatisée d'un certificat X.509 S/MIME délivré par l'Autorité de Certification nationale (PKI ANTIC, \texttt{Serveur 2}) à partir d'une clé RSA existante.
+    \item \textbf{Consulter journal} (\texttt{/journal}) : Console d'audit avec recherche en temps réel. Pour chaque transaction de courrier, elle affiche l'Email de l'expéditeur, le statut de la signature (Signé, Non signé, Erreur), la Date d'envoi et l'Heure. Chaque ligne inclut un \textbf{Badge interactif de Justification} ouvrant une fenêtre modale HTML/JS exposant le \textit{Message-ID} et le diagnostic technique détaillé (l'empreinte brute du chaînage d'intégrité SHA-256 étant masquée pour la clarté opérationnelle de l'administrateur).
+    \item \textbf{Configuration} (\texttt{/config}) : Console de gestion de la politique de sécurité (\texttt{SIGNATURE\_ECHEC}). L'administrateur peut basculer à chaud entre le mode \textbf{\texttt{fail-open}} (livraison du message non signé en cas d'erreur/absence de certificat, recommandé au déploiement) et le mode \textbf{\texttt{fail-closed}} (rejet strict du courrier avec code d'erreur SMTP, exigé pour la conformité gouvernementale).
+\end{enumerate}
+
+---
+
+\section{Conclusion et Recommandations}
+
+L'architecture de signature S/MIME par **Pipe Filter** déployée sur le Serveur 1 offre le compromis optimal entre **sécurité cryptographique**, **simplicité de maintenance** et **résilience opérationnelle**. 
+
+Pour le passage en production à grande échelle, il est recommandé de :
+1. Maintenir le port de réinjection \texttt{10026} exclusivement lié sur l'interface \texttt{127.0.0.1}.
+2. Basculer la variable \texttt{SIGNATURE\_HSM=1} dès le raccordement du HSM matériel.
+3. Activer le mode \texttt{fail-closed} pour interdire l'envoi de messages non signés en production stricte.
+
+\end{document}

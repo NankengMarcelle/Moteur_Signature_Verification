@@ -1,0 +1,11 @@
+services:
+  messagerie:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: labo_signature_cm
+    hostname: mail.test.cm
+    volumes:
+      - ..:/opt/module_signature_hote:ro
+    ports:
+      - "2525:25"   # SMTP accessible depuis la machine hôte sur localhost:2525
